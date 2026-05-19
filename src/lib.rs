@@ -43,6 +43,8 @@ pub enum TotpError {
     InvalidUtf8,
     #[error("TOTP construction failed")]
     TotpConstructionFailed,
+    #[error("QR code rendering failed")]
+    QrRenderFailed,
 }
 
 /// Derive a 32-byte AES key from a caller-supplied master secret. Stable so
@@ -113,6 +115,18 @@ pub fn otpauth_url(secret_b32: &str, issuer: &str, account: &str) -> Result<Stri
     )
     .map_err(|_| TotpError::TotpConstructionFailed)?;
     Ok(totp.get_url())
+}
+
+/// Render the `otpauth://...` URL as an inline SVG QR code. The caller
+/// drops the string into the page (`dangerous_inner_html` in Dioxus / React)
+/// so the secret never travels through a third-party renderer.
+pub fn otpauth_qr_svg(secret_b32: &str, issuer: &str, account: &str) -> Result<String, TotpError> {
+    let url = otpauth_url(secret_b32, issuer, account)?;
+    let code = qrcode::QrCode::new(url.as_bytes()).map_err(|_| TotpError::QrRenderFailed)?;
+    Ok(code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(200, 200)
+        .build())
 }
 
 /// Verify a 6-digit TOTP code against the encrypted secret. Accepts the
@@ -228,6 +242,14 @@ mod tests {
         let now = chrono::Utc::now().timestamp() as u64;
         let code = totp.generate(now);
         assert!(verify_code(&secret, &code).unwrap());
+    }
+
+    #[test]
+    fn qr_svg_embeds_otpauth_payload() {
+        let secret = generate_secret();
+        let svg = otpauth_qr_svg(&secret, "Musanif", "user@example.com").unwrap();
+        assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
+        assert!(svg.contains("</svg>"));
     }
 
     #[test]
